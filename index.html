@@ -18,7 +18,7 @@
   header { background: var(--ink); color: #fff; padding: 14px 18px; position: sticky; top: 0; z-index: 5; }
   header .sub { font-size: 12px; color: #C9D3DC; }
   header h1 { margin: 2px 0 0; font-size: 20px; }
-  main { padding: 16px 16px 120px; max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  main { padding: 16px 16px 160px; max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
   .card { background: var(--card); border: 1px solid var(--soft); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
   .card.focus { border: 2px solid var(--pri); }
   label, .lab { font-size: 13px; font-weight: 700; color: var(--sub); }
@@ -68,6 +68,8 @@
   .circ { border: 1.5px solid var(--ink); border-radius: 50%; padding: 0 3px; }
   video, canvas.shot { width: 100%; border-radius: 10px; background: #000; }
   .camwrap { position: relative; }
+  .badge.chk { background: #B45309; }
+  .list .it.check { background: #FFF4E5; border-radius: 8px; padding: 10px 8px; }
   .hidden { display: none !important; }
   .demo { background: #FFF4E5; color: var(--warn); font-size: 12px; text-align: center; padding: 4px; }
 </style>
@@ -102,7 +104,7 @@
 <main id="sInput" class="hidden">
   <div class="card">
     <div class="lab">聞き取った言葉</div>
-    <div class="heard" id="heard">マイクを押して「ロース 入庫 15.9 16.8」のように話してください</div>
+    <div class="heard" id="heard">マイクを押して「ロース 入庫 15.9 16.8」のように話してください。もう一度押すまで聞き続けます。</div>
   </div>
 
   <div class="card hidden" id="camCard">
@@ -123,6 +125,7 @@
 
   <div class="card focus hidden" id="editCard">
     <div class="row"><div class="lab" style="color: var(--pri)">読み取り結果</div><div class="meta note" id="editFile"></div></div>
+    <div class="note" id="eHeard"></div>
     <div>
       <label for="eItem">品目</label>
       <select id="eItem"></select>
@@ -145,11 +148,13 @@
       <input id="eMemo" autocomplete="off" placeholder="例：ヨコレイ12/21">
     </div>
     <div class="row total"><span id="eCs">合計</span><span id="eKg"></span></div>
+    <label id="learnWrap" class="hidden" style="display:flex;gap:8px;align-items:center;font-weight:400;color:var(--ink)"><input type="checkbox" id="learn" checked style="width:24px;height:24px"><span id="learnText"></span></label>
     <div id="eErr" class="err hidden"></div>
     <div class="grid2">
       <button class="btn ghost" id="eCancel">やめる</button>
       <button class="btn" id="eAdd">一覧に追加</button>
     </div>
+    <button class="btn ghost hidden" id="eDel" style="color: var(--err)">この品目を一覧から消す</button>
   </div>
 
   <div class="card">
@@ -176,9 +181,12 @@
     <button class="cam" id="camBtn" aria-label="カメラでラベルを読み取る">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#1E2933" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3l2-3h8l2 3h3v13H3z"></path><circle cx="12" cy="13" r="4"></circle></svg>
     </button>
-    <button class="mic" id="micBtn" aria-label="押して話す">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+    <button class="mic" id="micBtn" aria-label="音声入力の開始と停止">
       <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v4"></path></svg>
     </button>
+    <div id="micLabel" style="font-size:11px;color:var(--sub);text-align:center;max-width:110px">押して話す</div>
+    </div>
     <button class="btn" id="goConfirm" style="flex: 1">確認へ</button>
   </div>
 </div>
@@ -217,6 +225,10 @@ function kanjiInt(s) {
   return any ? total + cur : null;
 }
 function kanjiToDigits(s) {
+  // 十五七（点が抜けた言い方）→ 15.7
+  s = s.replace(/([一二三四五六七八九]?十[一二三四五六七八九])([〇零一二三四五六七八九])(?![点十百千〇零一二三四五六七八九])/g, function (m, a, b) {
+    return kanjiInt(a) + '.' + KNUM[b];
+  });
   // 十五点九 → 15.9 ／ 四 → 4
   return s.replace(/([〇零一二三四五六七八九十百千]+)(?:点([〇零一二三四五六七八九]+))?/g, function (m, a, b) {
     var n = kanjiInt(a);
@@ -255,11 +267,37 @@ function matchItems(q, items) {
   scored.sort(function (a, b) { return b.score - a.score; });
   return scored.slice(0, 3).filter(function (x) { return x.score >= 0.34; });
 }
+// 1ケースの重量の上限（これを超える3けたの数は、点が抜けたとみなす）
+var MAX_CASE_KG = 40;
+var HIRA_NUM = [['きゅう', '九'], ['じゅう', '十'], ['しち', '七'], ['なな', '七'], ['はち', '八'], ['ろく', '六'],
+  ['さん', '三'], ['よん', '四'], ['いち', '一'], ['ぜろ', '〇'], ['れい', '〇'], ['ご', '五'], ['に', '二'], ['し', '四'], ['く', '九'], ['てん', '点']];
+function hiraNum(t) {
+  return t.replace(/[ぁ-ん]+/g, function (w) {
+    var out = '', i = 0;
+    while (i < w.length) {
+      var hit = null;
+      for (var k = 0; k < HIRA_NUM.length; k++) if (w.substr(i, HIRA_NUM[k][0].length) === HIRA_NUM[k][0]) { hit = HIRA_NUM[k]; break; }
+      if (!hit) return w; // 数字の言葉だけでできていなければ、そのまま残す
+      out += hit[1]; i += hit[0].length;
+    }
+    return out;
+  });
+}
 var DIR_RE = /(入庫|入荷|にゅうこ|ニューコ|入れ|出庫|出荷|しゅっこ|シュッコ|出し|入|出)/;
+// 音声認識でよく出る聞き違いを直す
+var FIX = [
+  [/入国|入港|入稿|乳庫|入子|入湖|にゅうこう|ニューコー/g, '入庫'],
+  [/出国|出港|出向|出稿|しゅっこう|シュッコー/g, '出庫'],
+  [/ローズ/g, 'ロース'],
+  [/豚即|豚促|豚側/g, '豚足']
+];
+function fixWords(t) { FIX.forEach(function (f) { t = t.replace(f[0], f[1]); }); return t; }
 function parseSpeech(text, items) {
-  var t = kanjiToDigits(toHalf(text));
+  var t = fixWords(kanjiToDigits(toHalf(text)));
   t = t.replace(/(\d)\s*(?:点|てん|テン)\s*(\d)/g, '$1.$2')
-       .replace(/\s*(?:かける|掛ける|掛け|カケル|×|x|X|\*)\s*/g, '×');
+       .replace(/\s*(?:かける|掛ける|掛け|カケル|×|x|X|\*)\s*/g, '×')
+       .replace(/(\d+(?:\.\d+)?)\s*(?:キロ|きろ|kg|KG|Kg)?\s*(?:が|を)?\s*(\d+)\s*(?:ケース|けーす|ケ|箱|はこ|個|c\/s|CS|cs)/g, '$1×$2')
+       .replace(/(\d)\s*(?:キロ|きろ|kg|KG|Kg)/g, '$1');
   var memo = '';
   var mm = t.match(/(?:摘要|てきよう|メモ)\s*(.+)$/);
   if (mm) { memo = mm[1].trim(); t = t.slice(0, mm.index); }
@@ -275,14 +313,25 @@ function parseSpeech(text, items) {
     itemText = fd >= 0 ? t.slice(0, fd) : t;
     t = fd >= 0 ? t.slice(fd) : '';
   }
+  // 数字の部分だけ、ひらがなの数（じゅうごなな など）を数字に直す
+  t = kanjiToDigits(hiraNum(t));
+  t = t.replace(/(\d)\s*(?:点|てん|テン|コンマ|ポイント|\.)\s*(\d)/g, '$1.$2');
+  t = t.replace(/(\d+(?:\.\d+)?)\s*(?:キロ|きろ|kg|KG|Kg)?\s*(?:が|を)?\s*(\d+)\s*(?:ケース|けーす|ケ|箱|はこ|個|c\/s|CS|cs)/g, '$1×$2');
   var mai = '';
   t = t.replace(/(\d+)\s*枚/, function (m, n) { mai = n; return ' '; });
-  var parts = [];
+  // 「15 7」のように点が抜けたら 15.7 とみなす（2けた以上の数のあとに1けたの数）
+  t = t.replace(/(?<![\d.])(\d{2,})[\s、,，]+(\d)(?![\d.×])/g, '$1.$2');
+  var parts = [], guess = false;
   var re = /(\d+(?:\.\d+)?)(?:×(\d+))?/g, m;
-  while ((m = re.exec(t))) parts.push(m[2] ? m[1] + '×' + m[2] : m[1]);
+  while ((m = re.exec(t))) {
+    var w = m[1];
+    // 「157」のように点のない3けたは、1ケースの上限を超えるので 15.7 とみなして要確認にする
+    if (!m[2] && /^\d{3}$/.test(w) && +w > MAX_CASE_KG) { w = (+w / 10).toFixed(1); guess = true; }
+    parts.push(m[2] ? w + '×' + m[2] : w);
+  }
   itemText = itemText.replace(/[、。,.]|の$|を$/g, '').trim();
   return { itemText: itemText, cands: matchItems(itemText, items), dir: dir,
-    detail: parts.join(' '), mai: mai, memo: memo };
+    detail: parts.join(' '), mai: mai, memo: memo, guess: guess };
 }
 function calcDetail(detail) {
   var kg = 0, cs = 0, bad = '';
@@ -294,6 +343,23 @@ function calcDetail(detail) {
     kg += parseFloat(m[1]) * n; cs += n;
   });
   return { kg: Math.round(kg * 100) / 100, cs: cs, bad: bad };
+}
+// 候補の中で、品目・入出庫・数字が一番そろっているものを選ぶ
+function scoreParse(p) {
+  return (p.cands[0] ? p.cands[0].score : 0) + (p.dir ? 0.3 : 0) + ((p.detail || p.mai) ? 0.3 : 0);
+}
+function pickBest(alts, items) {
+  var best = null;
+  alts.forEach(function (a) {
+    var p = parseSpeech(a, items); p.heard = a; p.score = scoreParse(p);
+    if (!best || p.score > best.score) best = p;
+  });
+  return best;
+}
+// 「次」「つぎ」で区切って複数品目を一度に話せるようにする
+function splitUtterance(t) { return String(t).split(/\s*(?:次は|次|つぎは|つぎ|ツギ)\s*/).filter(function (x) { return x.trim(); }); }
+function isConfident(p) {
+  return !!(p.cands[0] && p.cands[0].score >= 0.9 && p.dir && (p.detail || p.mai) && !p.guess && !calcDetail(p.detail).bad);
 }
 // GS1-128 の中から正味重量（AI 310n）を取り出す
 function gs1Weight(raw) {
@@ -392,6 +458,7 @@ function openEdit(e, idx) {
   $('eDetail').value = e.detail || '';
   $('eMai').value = e.mai || '';
   $('eMemo').value = e.memo || '';
+  $('eHeard').textContent = e.heard ? '聞き取った言葉：「' + e.heard + '」' : '';
   var c = $('eCands'); c.innerHTML = '';
   (e.cands || []).forEach(function (x) {
     var b = document.createElement('button');
@@ -400,6 +467,7 @@ function openEdit(e, idx) {
     c.appendChild(b);
   });
   $('eAdd').textContent = state.editIndex >= 0 ? '直して戻す' : '一覧に追加';
+  $('eDel').classList.toggle('hidden', state.editIndex < 0);
   $('eErr').classList.add('hidden');
   refreshEdit();
   $('editCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -414,6 +482,14 @@ function refreshEdit() {
   var c = calcDetail(e.detail);
   $('eCs').textContent = '合計（' + c.cs + 'c/s）' + (e.mai ? '　' + e.mai + '枚' : '');
   $('eKg').textContent = c.kg ? c.kg.toFixed(1) + ' kg' : '';
+  // 聞き取った品目名が品目マスタの名前と違うときは、読み替えとして覚えるか選べる
+  var learn = e.itemText && it && normKey(e.itemText) !== normKey(it.name) && !knownAlias(it, e.itemText);
+  $('learnWrap').classList.toggle('hidden', !learn);
+  if (learn) $('learnText').textContent = '「' + e.itemText + '」を「' + it.name + '」の言い方として覚える';
+}
+function knownAlias(it, t) {
+  var k = normKey(t);
+  return String(it.alias || '').split('|').some(function (a) { return a && normKey(a) === k; });
 }
 function saveEdit() {
   refreshEdit();
@@ -423,54 +499,109 @@ function saveEdit() {
   else if (c.bad) msg = '明細の「' + c.bad + '」が読めません。数字と×だけにしてください';
   else if (!e.detail && !e.mai) msg = '重量か枚数を入れてください';
   if (msg) { $('eErr').textContent = msg; $('eErr').classList.remove('hidden'); return; }
+  if (!$('learnWrap').classList.contains('hidden') && $('learn').checked) registerAlias(e.itemText, e.item);
   var clean = { item: e.item, dir: e.dir, detail: e.detail.trim(), mai: e.mai, memo: e.memo.trim(), method: e.method || '音声' };
   if (state.editIndex >= 0) state.entries[state.editIndex] = clean; else state.entries.push(clean);
   state.edit = null; $('editCard').classList.add('hidden');
   renderList();
 }
+function deleteEdit() {
+  if (state.editIndex >= 0) state.entries.splice(state.editIndex, 1);
+  state.edit = null; $('editCard').classList.add('hidden');
+  renderList();
+}
+function registerAlias(text, item) {
+  var it = itemByName(item); if (!it || !text) return;
+  it.alias = (it.alias ? it.alias + '|' : '') + text;
+  if (!GAS_URL) return;
+  fetch(GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: 'registerAlias', alias: text, item: item }) }).catch(function () {});
+}
 function renderList() {
   var box = $('list'); box.innerHTML = '';
   state.entries.forEach(function (e, i) {
     var c = calcDetail(e.detail);
-    var d = document.createElement('div'); d.className = 'it';
-    d.innerHTML = '<div><div><b>' + esc(e.item) + '</b> <span class="badge ' + (e.dir === '入庫' ? 'in' : 'out') + '">' + (e.dir === '入庫' ? '入' : '出') + '</span></div>' +
-      '<div class="meta">' + esc(e.detail || '') + (e.mai ? '　' + esc(e.mai) + '枚' : '') + (e.memo ? '　摘要：' + esc(e.memo) : '') + '　' + esc(e.method) + '</div></div>' +
+    var d = document.createElement('div'); d.className = 'it' + (e.check ? ' check' : '');
+    var badge = e.dir ? '<span class="badge ' + (e.dir === '入庫' ? 'in' : 'out') + '">' + (e.dir === '入庫' ? '入' : '出') + '</span>' : '';
+    d.innerHTML = '<div><div><b>' + esc(e.item || '（品目不明）') + '</b> ' + badge + (e.check ? ' <span class="badge chk">要確認</span>' : '') + '</div>' +
+      '<div class="meta">' + (e.check ? '「' + esc(e.heard) + '」' : esc(e.detail || '') + (e.mai ? '　' + esc(e.mai) + '枚' : '') + (e.memo ? '　摘要：' + esc(e.memo) : '') + '　' + esc(e.method)) + '</div></div>' +
       '<div style="text-align:right">' + (c.kg ? c.kg.toFixed(1) + 'kg' : '') + '<div class="meta">' + (c.cs ? c.cs + 'c/s' : '') + '</div></div>';
-    var del = document.createElement('button'); del.className = 'x'; del.textContent = '直す';
-    del.onclick = function () { openEdit(Object.assign({}, e), i); };
-    d.appendChild(del);
+    var ed = document.createElement('button'); ed.className = 'x'; ed.textContent = '直す';
+    ed.onclick = function () { openEdit(Object.assign({}, e), i); };
+    d.appendChild(ed);
     box.appendChild(d);
   });
-  $('count').textContent = state.entries.length + '件';
-  $('goConfirm').disabled = !state.entries.length;
+  var nCheck = state.entries.filter(function (e) { return e.check; }).length;
+  $('count').textContent = state.entries.length + '件' + (nCheck ? '（要確認 ' + nCheck + '件）' : '');
+  $('goConfirm').disabled = !state.entries.length || nCheck > 0;
+  $('goConfirm').textContent = nCheck ? '要確認を直してください' : '確認へ';
 }
 
-/* ----- 音声 ----- */
-var rec = null, listening = false;
-function startVoice() {
+/* ----- 音声（押している間ではなく、もう一度押すまで聞き続ける） ----- */
+var rec = null, wantListen = false, restartTimer = null;
+function toggleVoice() {
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { $('heard').textContent = 'このブラウザは音声入力に対応していません。Chromeで開くか、「手で入力する」を使ってください。'; return; }
-  if (listening) { rec.stop(); return; }
-  rec = new SR(); rec.lang = 'ja-JP'; rec.interimResults = true; rec.continuous = false;
-  var finalText = '';
+  if (wantListen) { stopVoice(); return; }
+  wantListen = true;
+  $('micBtn').classList.add('live'); $('micLabel').textContent = '聞いています（押すと止まります）';
+  $('heard').textContent = '話してください。品目ごとに少し間をあけるか、「次」と言ってください。';
+  beginRec(SR);
+}
+function stopVoice() {
+  wantListen = false; clearTimeout(restartTimer);
+  $('micBtn').classList.remove('live'); $('micLabel').textContent = '押して話す';
+  if (rec) { try { rec.stop(); } catch (e) {} }
+}
+function beginRec(SR) {
+  rec = new SR(); rec.lang = 'ja-JP'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 5;
   rec.onresult = function (ev) {
-    var s = '';
-    for (var i = 0; i < ev.results.length; i++) { s += ev.results[i][0].transcript; if (ev.results[i].isFinal) finalText = s; }
-    $('heard').textContent = '「' + s + '」';
+    var interim = '';
+    for (var i = ev.resultIndex; i < ev.results.length; i++) {
+      var r = ev.results[i];
+      if (r.isFinal) {
+        var alts = [];
+        for (var j = 0; j < r.length; j++) alts.push(r[j].transcript);
+        handleUtterance(alts);
+      } else interim += r[0].transcript;
+    }
+    if (interim) $('heard').textContent = '「' + interim + '」';
   };
   rec.onerror = function (ev) {
-    $('heard').textContent = ev.error === 'not-allowed' ? 'マイクの使用が許可されていません。ブラウザの設定でマイクを許可してください。'
-      : ev.error === 'no-speech' ? '声が聞き取れませんでした。もう一度押して話してください。' : '音声入力でエラーが起きました（' + ev.error + '）';
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+      stopVoice(); $('heard').textContent = 'マイクの使用が許可されていません。Chromeの設定でマイクを許可してください。';
+    } else if (ev.error === 'network') {
+      $('heard').textContent = '音声認識に電波が必要です。電波の良い場所で、もう一度話してください。';
+    }
+    // no-speech（無音）や aborted は、聞き続ける設定なら自動で再開する
   };
   rec.onend = function () {
-    listening = false; $('micBtn').classList.remove('live');
-    if (!finalText) return;
-    var p = parseSpeech(finalText, state.items);
-    openEdit({ item: p.cands.length ? p.cands[0].item.name : '', cands: p.cands, dir: p.dir,
-      detail: p.detail, mai: p.mai, memo: p.memo, method: '音声' });
+    if (!wantListen) return;
+    restartTimer = setTimeout(function () { if (wantListen) { try { beginRec(SR); } catch (e) { stopVoice(); } } }, 200);
   };
-  listening = true; $('micBtn').classList.add('live'); $('heard').textContent = '聞いています…';
-  rec.start();
+  try { rec.start(); } catch (e) {}
+}
+function handleUtterance(alts) {
+  // 区切り（次）は第1候補で決め、各区切りごとに候補の中から一番よいものを選ぶ
+  var segsList = alts.map(splitUtterance);
+  var n = segsList[0].length;
+  var added = [];
+  for (var k = 0; k < n; k++) {
+    var cands = segsList.filter(function (s) { return s.length === n; }).map(function (s) { return s[k]; });
+    var p = pickBest(cands, state.items);
+    var e = { item: p.cands[0] ? p.cands[0].item.name : '', cands: p.cands, itemText: p.itemText, heard: p.heard,
+      dir: p.dir, detail: p.detail, mai: p.mai, memo: p.memo, method: '音声' };
+    if (!isConfident(p)) e.check = true;
+    state.entries.push(e);
+    added.push(e);
+  }
+  renderList();
+  var last = added[added.length - 1];
+  $('heard').textContent = added.map(function (e) {
+    var c = calcDetail(e.detail);
+    return (e.check ? '要確認：' : '追加：') + (e.item || '品目不明') + ' ' + (e.dir || '') + ' ' + (c.kg ? c.kg.toFixed(1) + 'kg' : (e.mai ? e.mai + '枚' : ''));
+  }).join(' ／ ') + '　（聞き取り「' + alts[0] + '」）';
+  if (last && navigator.vibrate) navigator.vibrate(last.check ? [80, 60, 80] : 60);
 }
 
 /* ----- カメラ（バーコード） ----- */
@@ -622,7 +753,8 @@ function newId() { return Date.now().toString(36) + Math.random().toString(36).s
     if (!state.date || !state.writer) { $('startErr').textContent = '日付と記入者を選んでください'; $('startErr').classList.remove('hidden'); return; }
     $('startErr').classList.add('hidden'); show('sInput'); renderList();
   };
-  $('micBtn').onclick = startVoice;
+  $('micBtn').onclick = toggleVoice;
+  $('eDel').onclick = deleteEdit;
   $('manual').onclick = function () { openEdit({ item: '', dir: '', detail: '', method: '手入力' }); };
   ['eItem', 'eDetail', 'eMai', 'eMemo'].forEach(function (id) { $(id).oninput = refreshEdit; $(id).onchange = refreshEdit; });
   Array.prototype.forEach.call($('eDir').children, function (b) { b.onclick = function () { state.edit.dir = b.dataset.dir; refreshEdit(); }; });
@@ -635,7 +767,7 @@ function newId() { return Date.now().toString(36) + Math.random().toString(36).s
   $('snap').onclick = snap;
   $('reshoot').onclick = function () { $('shot').classList.add('hidden'); $('video').classList.remove('hidden'); camFound = []; renderCam(); $('camMsg').textContent = ''; };
   $('camAdd').onclick = camToEntries;
-  $('goConfirm').onclick = function () { renderConfirm(); show('sConfirm'); };
+  $('goConfirm').onclick = function () { stopVoice(); renderConfirm(); show('sConfirm'); };
   $('back').onclick = function () { show('sInput'); };
   $('send').onclick = send;
   Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (b) {
