@@ -162,6 +162,7 @@
     <div class="cells" id="cells"></div>
     <button class="mic" id="mic3" aria-label="重量を話す"><svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v4"></path></svg></button>
     <div class="micLabel" id="mic3Label">押して重量を話す（続けて聞き取ります）</div>
+    <button class="btn hidden" id="stop3" style="background: var(--ink)">音声入力を終了する</button>
     <div class="heard" id="heard3"></div>
     <div class="addRow">
       <input id="wIn" inputmode="decimal" autocomplete="off" placeholder="手で入れる（例：15.7 や 18×4）" aria-label="重量を手で入れる">
@@ -558,6 +559,7 @@ function listenOnce(micId, labelId, heardId, onAlts, onEnd) {
     }
   };
   r.onerror = function (ev) {
+    lastSrError = ev.error;
     if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') $(heardId).textContent = 'マイクが許可されていません。Chromeの設定でマイクを許可してください。';
     else if (ev.error === 'network') $(heardId).textContent = '電波が弱いため聞き取れませんでした。もう一度押してください。';
   };
@@ -575,21 +577,25 @@ function resetMic(micId, labelId) {
 }
 
 /* ===== ③重量は続けて聞き取る（1回話すごとに1マス。止めるのはもう一度押すか「次へ」） ===== */
-var loop3 = false, lastHeard3 = 0, LOOP_IDLE_MS = 40000;
+var loop3 = false, lastSrError = '';
 function startLoop3() {
   if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) { $('heard3').textContent = 'この端末では音声入力が使えません。手で入れてください。'; return; }
-  loop3 = true; lastHeard3 = Date.now(); runLoop3();
+  loop3 = true; $('stop3').classList.remove('hidden'); runLoop3();
 }
 function runLoop3() {
   if (!loop3 || state.step !== 3 || state.screen !== 'sInput') { stopLoop3(); return; }
-  listenOnce('mic3', 'mic3Label', 'heard3', function (alts) { lastHeard3 = Date.now(); onWeightAlts(alts); }, function () {
-    if (loop3 && state.step === 3 && Date.now() - lastHeard3 < LOOP_IDLE_MS) setTimeout(runLoop3, 150);
-    else { stopLoop3(); if (Date.now() - lastHeard3 >= LOOP_IDLE_MS) $('heard3').textContent = 'しばらく声がなかったので止めました。続けるときはマイクを押してください。'; }
+  lastSrError = '';
+  listenOnce('mic3', 'mic3Label', 'heard3', function (alts) { onWeightAlts(alts); }, function () {
+    if (!loop3 || state.step !== 3) { stopLoop3(); return; }
+    // マイクが使えないときは止める。電波が悪いときは少し待ってから再開する
+    if (/not-allowed|service-not-allowed|audio-capture/.test(lastSrError)) { stopLoop3(); return; }
+    setTimeout(runLoop3, lastSrError === 'network' ? 2000 : 150);
   });
-  if (loop3) { $('mic3').classList.add('live'); $('mic3Label').textContent = '聞いています（1マスずつ話す・止めるには押す）'; }
+  if (loop3) { $('mic3').classList.add('live'); $('mic3Label').textContent = '聞いています（1マスずつ話してください）'; }
 }
 function stopLoop3() {
   loop3 = false;
+  $('stop3').classList.add('hidden');
   if (rec) { var r = rec; rec = null; try { r.abort(); } catch (e) {} }
   resetMic('mic3', 'mic3Label');
 }
@@ -916,6 +922,7 @@ $('goInput').onclick = function () {
 };
 $('mic1').onclick = function () { listenOnce('mic1', 'mic1Label', 'heard1', onItemAlts); };
 $('mic3').onclick = function () { if (loop3) stopLoop3(); else startLoop3(); };
+$('stop3').onclick = function () { stopLoop3(); $('heard3').textContent = '音声入力を終了しました。続けるときはマイクを押してください。'; };
 $('itemSel').onchange = function () { var c = state.cur; c.item = $('itemSel').value; renderStep1(); renderDock(); };
 Array.prototype.forEach.call($('dirBig').children, function (b) {
   b.onclick = function () { state.cur.dir = b.dataset.dir; renderStep2(); goStep(3, true); };
