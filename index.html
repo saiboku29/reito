@@ -154,13 +154,14 @@
   <section class="card hidden" id="p3">
     <div class="now">品名　<b id="now3"></b>　<span id="now3dir"></span></div>
     <div class="q" id="q3">重量を1ケースずつ言ってください</div>
+    <div class="note">1つ言うごとに1マス入ります。言い終わったら少し間をあけて、次の重量を言ってください。</div>
     <div id="maiWrap" class="hidden">
       <label for="mai">枚数</label>
       <input id="mai" inputmode="numeric" autocomplete="off" placeholder="例：375">
     </div>
     <div class="cells" id="cells"></div>
     <button class="mic" id="mic3" aria-label="重量を話す"><svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v4"></path></svg></button>
-    <div class="micLabel" id="mic3Label">押して1マス分を話す</div>
+    <div class="micLabel" id="mic3Label">押して重量を話す（続けて聞き取ります）</div>
     <div class="heard" id="heard3"></div>
     <div class="addRow">
       <input id="wIn" inputmode="decimal" autocomplete="off" placeholder="手で入れる（例：15.7 や 18×4）" aria-label="重量を手で入れる">
@@ -480,6 +481,7 @@ function toast(msg, isErr) {
 /* ===== 画面切り替え ===== */
 function show(screen) {
   state.screen = screen;
+  if (screen !== 'sInput' && loop3) stopLoop3();
   ['sStart', 'sInput', 'sConfirm', 'sDay'].forEach(function (s) { $(s).classList.toggle('hidden', s !== screen); });
   var titles = { sStart: '冷凍日報 入力', sInput: '1品目ずつ入力', sConfirm: '送信', sDay: 'その日の記録' };
   $('hdTitle').textContent = titles[screen];
@@ -538,7 +540,7 @@ function loadDayCount() {
 
 /* ===== 音声（1回押すと1回分だけ聞く） ===== */
 var rec = null;
-function listenOnce(micId, labelId, heardId, onAlts) {
+function listenOnce(micId, labelId, heardId, onAlts, onEnd) {
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { $(heardId).textContent = 'この端末では音声入力が使えません。手で入力してください。'; return; }
   if (rec) { try { rec.abort(); } catch (e) {} rec = null; resetMic(micId, labelId); return; }
@@ -562,18 +564,41 @@ function listenOnce(micId, labelId, heardId, onAlts) {
   r.onend = function () {
     if (rec === r) rec = null;
     resetMic(micId, labelId);
+    if (onEnd) { onEnd(got); return; }
     if (!got && !$(heardId).textContent) $(heardId).textContent = '聞き取れませんでした。もう一度押して話してください。';
   };
   try { r.start(); } catch (e) { rec = null; resetMic(micId, labelId); }
 }
 function resetMic(micId, labelId) {
   $(micId).classList.remove('live');
-  $(labelId).textContent = micId === 'mic1' ? '押して話す' : '押して1マス分を話す';
+  $(labelId).textContent = micId === 'mic1' ? '押して話す' : '押して重量を話す（続けて聞き取ります）';
+}
+
+/* ===== ③重量は続けて聞き取る（1回話すごとに1マス。止めるのはもう一度押すか「次へ」） ===== */
+var loop3 = false, lastHeard3 = 0, LOOP_IDLE_MS = 40000;
+function startLoop3() {
+  if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) { $('heard3').textContent = 'この端末では音声入力が使えません。手で入れてください。'; return; }
+  loop3 = true; lastHeard3 = Date.now(); runLoop3();
+}
+function runLoop3() {
+  if (!loop3 || state.step !== 3 || state.screen !== 'sInput') { stopLoop3(); return; }
+  listenOnce('mic3', 'mic3Label', 'heard3', function (alts) { lastHeard3 = Date.now(); onWeightAlts(alts); }, function () {
+    if (loop3 && state.step === 3 && Date.now() - lastHeard3 < LOOP_IDLE_MS) setTimeout(runLoop3, 150);
+    else { stopLoop3(); if (Date.now() - lastHeard3 >= LOOP_IDLE_MS) $('heard3').textContent = 'しばらく声がなかったので止めました。続けるときはマイクを押してください。'; }
+  });
+  if (loop3) { $('mic3').classList.add('live'); $('mic3Label').textContent = '聞いています（1マスずつ話す・止めるには押す）'; }
+}
+function stopLoop3() {
+  loop3 = false;
+  if (rec) { var r = rec; rec = null; try { r.abort(); } catch (e) {} }
+  resetMic('mic3', 'mic3Label');
 }
 
 /* ===== 入力の各ステップ ===== */
-function goStep(n) {
+function goStep(n, autoListen) {
+  var prev = state.step;
   state.step = n;
+  if (loop3) stopLoop3();
   if (rec) { try { rec.abort(); } catch (e) {} rec = null; }
   ['p1', 'p2', 'p3', 'p4'].forEach(function (id, i) { $(id).classList.toggle('hidden', i + 1 !== n); });
   Array.prototype.forEach.call($('steps').children, function (d) {
@@ -585,6 +610,8 @@ function goStep(n) {
   if (n === 4) renderStep4();
   renderDock();
   $('steps').scrollIntoView({ block: 'start' });
+  var it3 = itemByName(state.cur.item);
+  if (n === 3 && autoListen && !(it3 && it3.unit === '枚')) setTimeout(startLoop3, 300);
 }
 function fillItemSelect() {
   var sel = $('itemSel'); sel.innerHTML = '<option value="">（選んでください）</option>';
@@ -888,10 +915,10 @@ $('goInput').onclick = function () {
   $('startErr').classList.add('hidden'); show('sInput'); renderList(); goStep(1);
 };
 $('mic1').onclick = function () { listenOnce('mic1', 'mic1Label', 'heard1', onItemAlts); };
-$('mic3').onclick = function () { listenOnce('mic3', 'mic3Label', 'heard3', onWeightAlts); };
+$('mic3').onclick = function () { if (loop3) stopLoop3(); else startLoop3(); };
 $('itemSel').onchange = function () { var c = state.cur; c.item = $('itemSel').value; renderStep1(); renderDock(); };
 Array.prototype.forEach.call($('dirBig').children, function (b) {
-  b.onclick = function () { state.cur.dir = b.dataset.dir; renderStep2(); goStep(3); };
+  b.onclick = function () { state.cur.dir = b.dataset.dir; renderStep2(); goStep(3, true); };
 });
 $('wAdd').onclick = function () {
   var w = parseWeights($('wIn').value);
