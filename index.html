@@ -91,6 +91,11 @@
   .dock .btn.back { flex: 1; } .dock .btn.go { flex: 2; }
   video, canvas.shot { width: 100%; border-radius: 10px; background: #000; }
   .toast { position: fixed; left: 14px; right: 14px; top: 76px; z-index: 9; max-width: 572px; margin: 0 auto; }
+  .photoBtn { display: flex; align-items: center; justify-content: center; text-align: center; cursor: pointer; }
+  .ocrBox { border: 1px dashed var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .ocrBox img { width: 100%; border-radius: 8px; }
+  .ocrBox details { font-size: 13px; color: var(--mute); }
+  .ocrBox pre { white-space: pre-wrap; font-size: 12px; margin: 4px 0 0; }
   .hidden { display: none !important; }
   .demo { background: #FFF4E5; color: var(--warn); font-size: 13px; text-align: center; padding: 4px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
@@ -138,6 +143,9 @@
       <label for="itemSel">一覧から選ぶ</label>
       <select id="itemSel"></select>
     </div>
+    <label class="btn ghost sm photoBtn" for="photo1">ラベルを撮影して読む（品名・重量）</label>
+    <input type="file" id="photo1" accept="image/*" capture="environment" class="hidden">
+    <div id="ocr1" class="hidden"></div>
   </section>
 
   <!-- ② 入出庫 -->
@@ -155,28 +163,19 @@
     <div class="now">品名　<b id="now3"></b>　<span id="now3dir"></span></div>
     <div class="q" id="q3">重量を1ケースずつ言ってください</div>
     <div class="note">1つ言うごとに1マス入ります。言い終わったら少し間をあけて、次の重量を言ってください。</div>
-    <div id="maiWrap" class="hidden">
-      <label for="mai">枚数</label>
-      <input id="mai" inputmode="numeric" autocomplete="off" placeholder="例：375">
-    </div>
     <div class="cells" id="cells"></div>
     <button class="mic" id="mic3" aria-label="重量を話す"><svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v4"></path></svg></button>
     <div class="micLabel" id="mic3Label">押して重量を話す（続けて聞き取ります）</div>
     <button class="btn hidden" id="stop3" style="background: var(--ink)">音声入力を終了する</button>
     <div class="heard" id="heard3"></div>
     <div class="addRow">
-      <input id="wIn" inputmode="decimal" autocomplete="off" placeholder="手で入れる（例：15.7 や 18×4）" aria-label="重量を手で入れる">
+      <input id="wIn" inputmode="text" autocomplete="off" placeholder="手で入れる（例：15.7 や 18×4）" aria-label="重量を手で入れる">
       <button class="btn sm" id="wAdd">追加</button>
     </div>
     <div class="total"><span id="totCs">合計 0c/s</span><span id="totKg">0.0 kg</span></div>
-    <button class="btn ghost sm" id="camBtn">ラベルのバーコードを撮って重量を入れる</button>
-    <div class="card hidden" id="camCard" style="padding:10px">
-      <div class="camwrap"><video id="video" playsinline muted></video><canvas id="shot" class="shot hidden"></canvas></div>
-      <div class="grid2"><button class="btn sm" id="snap">撮影して読む</button><button class="btn ghost sm" id="camClose">閉じる</button></div>
-      <div id="camMsg" class="note"></div>
-      <div id="camResults" class="list"></div>
-      <button class="btn sm hidden" id="camAdd">読めた重量をマスに入れる</button>
-    </div>
+    <label class="btn ghost sm photoBtn" for="photo3">ラベルを撮影して重量を入れる</label>
+    <input type="file" id="photo3" accept="image/*" capture="environment" class="hidden">
+    <div id="ocr3" class="hidden"></div>
     <div>
       <label for="memo">摘要（任意）</label>
       <input id="memo" autocomplete="off" placeholder="例：ヨコレイ12/21">
@@ -313,10 +312,10 @@ function matchItems(q, items) {
 }
 // 1ケースの重量の上限（これを超える3けたの数は、点が抜けたとみなす）
 var MAX_CASE_KG = 40;
-var HIRA_NUM = [['きゅう', '九'], ['じゅう', '十'], ['しち', '七'], ['なな', '七'], ['はち', '八'], ['ろく', '六'],
+var HIRA_NUM = [['にー', '二'], ['にい', '二'], ['ごー', '五'], ['きゅう', '九'], ['じゅう', '十'], ['しち', '七'], ['なな', '七'], ['はち', '八'], ['ろく', '六'],
   ['さん', '三'], ['よん', '四'], ['いち', '一'], ['ぜろ', '〇'], ['れい', '〇'], ['ご', '五'], ['に', '二'], ['し', '四'], ['く', '九'], ['てん', '点']];
 function hiraNum(t) {
-  return t.replace(/[ぁ-ん]+/g, function (w) {
+  return t.replace(/[ぁ-んー]+/g, function (w) {
     var out = '', i = 0;
     while (i < w.length) {
       var hit = null;
@@ -439,8 +438,10 @@ function parseWeights(text) {
   var parts = [], guess = false, m, re = /(\d+(?:\.\d+)?)(?:×(\d+))?/g;
   while ((m = re.exec(t))) {
     var w = m[1];
-    if (!m[2] && /^\d{3}$/.test(w) && +w > MAX_CASE_KG) { w = (+w / 10).toFixed(1); guess = true; }
-    if (!m[2] && /^\d{2}$/.test(w) === false && /^\d$/.test(w) && parts.length) { parts[parts.length - 1] += '.' + w; continue; }
+    // 点が抜けた3〜4けた（157→15.7、428→4.28、1800→18.00）。1ケースの上限を超えない読み方を選んで要確認にする
+    if (!m[2] && /^\d{3,4}$/.test(w) && +w > MAX_CASE_KG) {
+      w = (+w / 10 <= MAX_CASE_KG && w.length === 3) ? (+w / 10).toFixed(1) : (+w / 100).toFixed(2); guess = true;
+    }
     parts.push(m[2] ? w + '×' + m[2] : w);
   }
   return { parts: parts, guess: guess };
@@ -456,6 +457,69 @@ function parseItemAlts(alts, items) {
   });
   return best;
 }
+// ===== ラベル写真のOCR文字から、品名・重量・枚数を取り出す =====
+// 1枚の写真に複数のラベルがあれば、下の帯（要冷蔵／TEL）ごとに区切って読む
+function parseLabelText(text, items) {
+  var t = toHalf(String(text || '')).replace(/\r/g, '');
+  var segs = t.split(/(?:要冷蔵|TEL\s*0?42)[^\n]*\n?/);
+  var out = [];
+  segs.forEach(function (seg) {
+    var lines = seg.split('\n').map(function (l) { return l.trim(); }).filter(String);
+    // 品名：「豚」で始まる行、または「国内産」を含む行
+    var nameLine = '';
+    for (var i = 0; i < lines.length; i++) {
+      if (/^豚|国内産|国産/.test(lines[i]) && !/凍結|冷凍|サイボク|SAIBOKU|日高市/.test(lines[i])) { nameLine = lines[i]; break; }
+    }
+    if (!nameLine) return; // 写真の端で切れているラベルは読まない
+    var nm = nameLine.replace(/[（(]\s*国内産\s*[)）]|[（(]\s*国産\s*[)）]|国内産|国産/g, '').replace(/^豚\s*/, '').replace(/\s/g, '');
+    var cands = matchItems(nm, items);
+    // 数字：日付・時刻・電話・住所・温度・4けたの番号を消してから読む
+    var body = seg.replace(/\d{2}\s*[.．]\s*\d{1,2}\s*[.．]\s*\d{1,2}/g, ' ')
+      .replace(/\d{1,2}\s*[:：]\s*\d{2}/g, ' ')
+      .replace(/0?42\s*[(（]?\s*985\s*[)）]?\s*0869/g, ' ')
+      .replace(/下大谷沢\s*\d+/g, ' ')
+      .replace(/[-－]?\s*\d+\s*[℃°]C?|\d+\s*C以下/g, ' ')
+      .replace(/(^|[^\d.])\d{4}(?![\d.])/g, '$1 ');
+    var w = null, wm = body.match(/\d{1,2}\s*[.．]\s*\d{1,2}(?!\d)/g) || [];
+    wm.forEach(function (x) { var v = parseFloat(x.replace(/\s|．/g, '.').replace(/\.+/, '.')); if (v > 0 && v <= MAX_CASE_KG) w = x.replace(/\s/g, '').replace('．', '.'); });
+    // 枚数：「重量」の文字の直前（同じ行か前の行）にある整数
+    var mai = '';
+    var near = body.match(/(\d{1,3})\s*\n?\s*重\s*量/);
+    if (near) mai = near[1];
+    else {
+      var rest = body.replace(/\d{1,2}\s*[.．]\s*\d{1,2}/g, ' ').match(/(?:^|[^\d.])(\d{1,3})(?![\d.])/g) || [];
+      var ints = rest.map(function (x) { return x.replace(/\D/g, ''); }).filter(function (x) { return x && +x > 1; });
+      if (ints.length === 1) mai = ints[0];
+    }
+    if (mai === '1') mai = '';
+    if (!w && !mai) return; // 重量も枚数も読めないラベル（写真の端で切れたものなど）は読まない
+    out.push({ nameText: nm, item: cands[0] && cands[0].score >= 0.6 ? cands[0].item.name : '', cands: cands, kg: w, mai: mai });
+  });
+  return out;
+}
+// 味噌漬けなど枚数のある品目で、1ケース分の音声「4.28 80枚」を重量と枚数に分ける
+function fixKg(w) {
+  if (/^\d{3,4}$/.test(w) && +w > MAX_CASE_KG) return (+w / 10 <= MAX_CASE_KG && w.length === 3) ? (+w / 10).toFixed(1) : (+w / 100).toFixed(2);
+  return w;
+}
+function parseMisoCell(text) {
+  var t = kanjiToDigits(hiraNum(kanjiToDigits(toHalf(text).replace(/まい|マイ/g, '枚'))));
+  t = t.replace(/(\d)\s*(?:点|てん|テン|コンマ|ポイント|\.)\s*(\d)/g, '$1.$2').replace(/(\d)\s*(?:キロ|きろ|kg|KG|Kg)/g, '$1 ');
+  var mai = '', kg = '', guess = false;
+  t = t.replace(/(\d+)\s*(?:枚|まい|マイ)/, function (m, n) { mai = n; return ' '; });
+  var dec = t.match(/\d+\.\d+/);
+  if (dec) { kg = dec[0]; t = t.replace(dec[0], ' '); }
+  var ints = (t.match(/\d+/g) || []);
+  if (!mai && ints.length) {
+    if (kg) mai = ints[0];
+    else if (ints.length >= 2) { kg = ints[0]; mai = ints[1]; guess = true; }
+    else if (+ints[0] > MAX_CASE_KG) mai = ints[0];
+    else { kg = ints[0]; guess = true; }
+  } else if (!kg && ints.length) { kg = ints[0]; }
+  if (kg && fixKg(kg) !== kg) { kg = fixKg(kg); guess = true; }
+  if (mai === '1') mai = '';
+  return { kg: kg, mai: mai, guess: guess };
+}
 // PARSER-END
 
 {
@@ -470,9 +534,12 @@ function fmtDate(d) {
   return (+p[1]) + '/' + (+p[2]) + '（' + w + '）';
 }
 function todayStr() { var d = new Date(), z = function (n) { return ('0' + n).slice(-2); }; return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); }
+function fmtKg(x) { var v = Math.round(x * 100) / 100; return Math.abs(v * 10 - Math.round(v * 10)) > 1e-9 ? v.toFixed(2) : v.toFixed(1); }
 function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function newCur() { return { item: '', itemText: '', heard: '', cands: [], dir: '', cells: [], mai: '', memo: '' }; }
-function curDetail(c) { return c.cells.map(function (x) { return x.v; }).join(' '); }
+function curDetail(c) { return c.cells.map(function (x) { return x.v; }).filter(String).join(' '); }
+function curMai(c) { var n = 0, any = false; c.cells.forEach(function (x) { if (x.mai) { n += +x.mai; any = true; } }); return any ? String(n) : ''; }
+function isMiso(name) { var it = itemByName(name); return !!(it && it.unit === '枚'); }
 var toastTimer;
 function toast(msg, isErr) {
   var t = $('toast'); t.textContent = msg; t.className = 'toast ' + (isErr ? 'err' : 'ok');
@@ -500,7 +567,7 @@ function renderDock() {
     back.classList.toggle('hidden', s === 1 && !c.item && !c.cells.length);
     if (s === 1) { go.textContent = '次へ（入庫・出庫）'; go.disabled = !itemByName(c.item); }
     if (s === 2) { go.textContent = '次へ（重量）'; go.disabled = !c.dir; }
-    if (s === 3) { go.textContent = '次へ（確認）'; go.disabled = !(c.cells.length || c.mai); }
+    if (s === 3) { go.textContent = '次へ（確認）'; go.disabled = !c.cells.length; }
     if (s === 4) { go.textContent = state.editIndex >= 0 ? '直した内容で確定' : '確定して次の品目へ'; go.disabled = false; }
   } else if (state.screen === 'sConfirm') {
     d.classList.toggle('hidden', !$('afterSend').classList.contains('hidden'));
@@ -616,8 +683,7 @@ function goStep(n, autoListen) {
   if (n === 4) renderStep4();
   renderDock();
   $('steps').scrollIntoView({ block: 'start' });
-  var it3 = itemByName(state.cur.item);
-  if (n === 3 && autoListen && !(it3 && it3.unit === '枚')) setTimeout(startLoop3, 300);
+  if (n === 3 && autoListen) setTimeout(startLoop3, 300);
 }
 function fillItemSelect() {
   var sel = $('itemSel'); sel.innerHTML = '<option value="">（選んでください）</option>';
@@ -662,31 +728,44 @@ function renderStep2() {
   Array.prototype.forEach.call($('dirBig').children, function (b) { b.classList.toggle('on', b.dataset.dir === c.dir); });
 }
 function renderStep3() {
-  var c = state.cur, it = itemByName(c.item), mai = it && it.unit === '枚';
+  var c = state.cur, mai = isMiso(c.item);
   $('now3').textContent = c.item;
   $('now3dir').innerHTML = '<span class="badge ' + (c.dir === '入庫' ? 'in' : 'out') + '">' + esc(c.dir) + '</span>';
-  $('maiWrap').classList.toggle('hidden', !mai);
-  $('q3').textContent = mai ? '枚数を入れてください（重量もあれば1ケースずつ）' : '重量を1ケースずつ言ってください';
-  $('mai').value = c.mai; $('memo').value = c.memo;
+  $('q3').textContent = mai ? '1ケースずつ「重量」と「枚数」を言ってください' : '重量を1ケースずつ言ってください';
+  $('wIn').placeholder = mai ? '手で入れる（例：4.28 80枚）' : '手で入れる（例：15.7 や 18×4）';
+  $('memo').value = c.memo;
   var box = $('cells'); box.innerHTML = '';
-  if (!c.cells.length) box.innerHTML = '<div class="empty">まだ入っていません。マイクを押して「15.7」のように1ケース分を話してください。</div>';
+  if (!c.cells.length) box.innerHTML = '<div class="empty">まだ入っていません。' + (mai ? '「4.28 80枚」' : '「15.7」') + 'のように1ケース分を話してください。</div>';
   c.cells.forEach(function (x, i) {
     var d = document.createElement('div'); d.className = 'cell' + (x.guess ? ' guess' : '');
-    d.innerHTML = '<span class="no">' + (i + 1) + '</span><span>' + esc(x.v) + (x.guess ? ' <span class="meta">（点を補いました）</span>' : '') + '</span>';
+    d.innerHTML = '<span class="no">' + (i + 1) + '</span><span>' + (x.v ? esc(x.v) + '<span class="meta"> kg</span>' : '') +
+      (x.mai ? '　' + esc(x.mai) + '<span class="meta"> 枚</span>' : '') + (x.guess ? ' <span class="meta">（要確認）</span>' : '') + '</span>';
     var del = document.createElement('button'); del.textContent = '消す';
     del.onclick = function () { c.cells.splice(i, 1); renderStep3(); renderDock(); };
     d.appendChild(del); box.appendChild(d);
   });
-  var t = calcDetail(curDetail(c));
-  $('totCs').textContent = '合計 ' + t.cs + 'c/s' + (c.mai ? '　' + c.mai + '枚' : '');
-  $('totKg').textContent = t.kg.toFixed(1) + ' kg';
+  var t = calcDetail(curDetail(c)), m = curMai(c);
+  $('totCs').textContent = '合計 ' + t.cs + 'c/s' + (m ? '　' + m + '枚' : '');
+  $('totKg').textContent = t.kg.toFixed(2).replace(/0$/, '') + ' kg';
 }
 function addCells(parts, guess) {
   var c = state.cur;
   parts.forEach(function (v) { if (!calcDetail(v).bad) c.cells.push({ v: v, guess: guess }); });
   renderStep3(); renderDock();
 }
+function addMisoText(text) {
+  var r = parseMisoCell(text);
+  if (!r.kg && !r.mai) return false;
+  state.cur.cells.push({ v: r.kg, mai: r.mai, guess: r.guess });
+  renderStep3(); renderDock();
+  return true;
+}
 function onWeightAlts(alts) {
+  if (isMiso(state.cur.item)) {
+    for (var a = 0; a < alts.length; a++) if (addMisoText(alts[a])) { if (navigator.vibrate) navigator.vibrate(50); return; }
+    $('heard3').textContent = '「' + alts[0] + '」から数字を読めませんでした。もう一度話すか、手で入れてください。';
+    return;
+  }
   var best = null;
   alts.forEach(function (a) {
     var w = parseWeights(a);
@@ -698,22 +777,23 @@ function onWeightAlts(alts) {
   if (navigator.vibrate) navigator.vibrate(50);
 }
 function renderStep4() {
-  var c = state.cur, t = calcDetail(curDetail(c));
+  var c = state.cur, t = calcDetail(curDetail(c)), m = curMai(c);
   var rows = [['品名', esc(c.item)], ['入出庫', '<span class="badge ' + (c.dir === '入庫' ? 'in' : 'out') + '">' + esc(c.dir) + '</span>'],
-    ['明細', c.cells.map(function (x) { return esc(x.v); }).join('、') || '―'],
-    ['合計', (t.kg ? t.kg.toFixed(1) + ' kg　' + t.cs + 'c/s' : '―') + (c.mai ? '　' + esc(c.mai) + '枚' : '')]];
+    ['明細', c.cells.map(function (x) { return esc(x.v || '') + (x.mai ? '（' + esc(x.mai) + '枚）' : ''); }).join('、') || '―'],
+    ['合計', (t.kg ? t.kg.toFixed(2).replace(/0$/, '') + ' kg　' + t.cs + 'c/s' : '―') + (m ? '　' + esc(m) + '枚' : '')]];
   if (c.memo) rows.push(['摘要', esc(c.memo)]);
   $('sumBox').innerHTML = rows.map(function (r) { return '<div class="row"><span>' + r[0] + '</span><b>' + r[1] + '</b></div>'; }).join('');
 }
 function commitCur() {
   var c = state.cur;
   if (!$('learnWrap').classList.contains('hidden') && $('learn').checked && c.itemText) registerAlias(c.itemText, c.item);
-  var e = { item: c.item, dir: c.dir, detail: curDetail(c), mai: c.mai, memo: c.memo, method: c.method || '音声', cells: c.cells.slice() };
+  var e = { item: c.item, dir: c.dir, detail: curDetail(c), mai: curMai(c), memo: c.memo, method: c.method || '音声', cells: c.cells.slice() };
   var t = calcDetail(e.detail);
   if (state.editIndex >= 0) { state.entries[state.editIndex] = e; state.editIndex = -1; }
   else state.entries.push(e);
-  toast(e.item + '　' + e.dir + '　' + (t.kg ? t.kg.toFixed(1) + 'kg' : '') + (e.mai ? ' ' + e.mai + '枚' : '') + '　を追加しました（' + state.entries.length + '件目）');
+  toast(e.item + '　' + e.dir + '　' + (t.kg ? fmtKg(t.kg) + 'kg' : '') + (e.mai ? ' ' + e.mai + '枚' : '') + '　を追加しました（' + state.entries.length + '件目）');
   state.cur = newCur(); $('heard1').textContent = ''; $('heard3').textContent = '';
+  ['ocr1', 'ocr3'].forEach(function (id) { $(id).className = 'hidden'; $(id).innerHTML = ''; });
   renderList();
   if (state.from === 'sConfirm') { state.from = 'sStart'; renderConfirm(); show('sConfirm'); return; }
   goStep(1);
@@ -735,7 +815,7 @@ function renderList() {
       var d = document.createElement('div'); d.className = 'it';
       d.innerHTML = '<div><b>' + (i + 1) + '. ' + esc(e.item) + '</b> <span class="badge ' + (e.dir === '入庫' ? 'in' : 'out') + '">' + (e.dir === '入庫' ? '入' : '出') + '</span>' +
         '<div class="meta">' + esc(e.detail.replace(/ /g, '、')) + (e.mai ? '　' + esc(e.mai) + '枚' : '') + (e.memo ? '　摘要：' + esc(e.memo) : '') + '</div></div>' +
-        '<div style="text-align:right;font-weight:700">' + (t.kg ? t.kg.toFixed(1) + 'kg' : '') + '<div class="meta">' + (t.cs ? t.cs + 'c/s' : '') + '</div></div>';
+        '<div style="text-align:right;font-weight:700">' + (t.kg ? fmtKg(t.kg) + 'kg' : '') + '<div class="meta">' + (t.cs ? t.cs + 'c/s' : '') + '</div></div>';
       var ed = document.createElement('button'); ed.className = 'x'; ed.textContent = '直す';
       ed.onclick = function () { editEntry(i, 'sInput'); };
       d.appendChild(ed); box.appendChild(d);
@@ -748,88 +828,84 @@ function editEntry(i, from) {
   var e = state.entries[i];
   state.editIndex = i; state.from = from;
   state.cur = { item: e.item, itemText: '', heard: '', cands: [], dir: e.dir, cells: e.cells ? e.cells.slice() : e.detail.split(' ').filter(String).map(function (v) { return { v: v }; }),
-    mai: e.mai, memo: e.memo, method: e.method };
+    mai: '', memo: e.memo, method: e.method };
   show('sInput'); goStep(4);
 }
 
-/* ===== カメラ（バーコードの重量を③のマスに入れる） ===== */
-var stream = null, detector = null, camFound = [];
-function openCam() {
-  $('camCard').classList.remove('hidden'); $('camResults').innerHTML = ''; $('camAdd').classList.add('hidden'); camFound = [];
-  if (!('BarcodeDetector' in window)) { $('camMsg').textContent = 'この端末のブラウザはバーコード読み取りに対応していません。'; return; }
-  BarcodeDetector.getSupportedFormats().then(function (f) { detector = new BarcodeDetector({ formats: f }); });
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 } }, audio: false })
-    .then(function (s) { stream = s; $('video').srcObject = s; $('video').play(); $('video').classList.remove('hidden'); $('shot').classList.add('hidden');
-      $('camMsg').textContent = 'ラベルを写して「撮影して読む」。複数枚まとめて写せます。'; })
-    .catch(function () { $('camMsg').textContent = 'カメラを使えませんでした。Chromeの設定でカメラを許可してください。'; });
-}
-function closeCam() { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; $('camCard').classList.add('hidden'); }
-function lookupCode(code) {
-  for (var i = 0; i < state.items.length; i++) {
-    var list = String(state.items[i].barcode || '').split('|').filter(String);
-    for (var j = 0; j < list.length; j++) {
-      var k = list[j];
-      if (k === code || (k.slice(-1) === '*' && code.indexOf(k.slice(0, -1)) === 0)) return state.items[i];
-    }
-  }
-  return null;
-}
-function snap() {
-  var v = $('video'), cv = $('shot');
-  if (!detector || !v.videoWidth) { $('camMsg').textContent = 'カメラの準備中です。少し待ってから押してください。'; return; }
-  cv.width = v.videoWidth; cv.height = v.videoHeight;
-  var ctx = cv.getContext('2d'); ctx.drawImage(v, 0, 0);
-  detector.detect(cv).then(function (codes) {
-    v.classList.add('hidden'); cv.classList.remove('hidden');
-    ctx.lineWidth = 6; ctx.font = 'bold 56px sans-serif';
-    camFound = codes.map(function (b, i) {
-      var bb = b.boundingBox; ctx.strokeStyle = '#C2410C'; ctx.strokeRect(bb.x, bb.y, bb.width, bb.height);
-      ctx.fillStyle = '#C2410C'; ctx.fillText(String(i + 1), bb.x, Math.max(50, bb.y - 8));
-      var it = lookupCode(b.rawValue);
-      return { no: i + 1, code: b.rawValue, item: it ? it.name : '', kg: gs1Weight(b.rawValue) };
-    });
-    renderCam();
-  }).catch(function () { $('camMsg').textContent = '読み取りでエラーが起きました。もう一度撮影してください。'; });
-}
-function renderCam() {
-  var c = state.cur, box = $('camResults'); box.innerHTML = '';
-  $('camMsg').textContent = camFound.length ? camFound.length + '枚のラベルを読みました。' : 'バーコードが見つかりませんでした。近づけるか、明るい場所で撮り直してください。';
-  camFound.forEach(function (f) {
-    var other = f.item && f.item !== c.item;
-    var d = document.createElement('div'); d.className = 'it';
-    d.innerHTML = '<div><b>' + f.no + '.</b> ' + (f.kg != null ? '<b>' + f.kg.toFixed(1) + 'kg</b>' : '<span class="meta">重量なし</span>') +
-      (other ? '<div class="err" style="margin-top:4px">このバーコードは「' + esc(f.item) + '」として登録されています</div>' : '') +
-      (!f.item ? '<label style="display:flex;gap:8px;align-items:center;font-weight:400;font-size:14px;margin-top:4px"><input type="checkbox" data-reg="' + f.no + '" checked style="width:24px;height:24px">「' + esc(c.item) + '」のバーコードとして登録する</label>' : '') +
-      '<div class="meta">' + esc(f.code.replace(/\x1d/g, '|')) + '</div></div><div></div><div></div>';
-    box.appendChild(d);
+/* ===== ラベル写真の文字読み取り（OCRはApps Script側のGoogleドライブ機能で行う） ===== */
+function shrinkImage(file) {
+  return new Promise(function (resolve, reject) {
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () {
+      var max = 1600, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+      var cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      resolve(cv.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('写真を読み込めませんでした')); };
+    img.src = url;
   });
-  $('camAdd').classList.toggle('hidden', !camFound.length);
 }
-function camToCells() {
-  var c = state.cur, noW = 0, parts = [];
-  camFound.forEach(function (f) {
-    var reg = document.querySelector('[data-reg="' + f.no + '"]');
-    if (reg && reg.checked) registerCode(f.code, c.item);
-    if (f.kg != null) parts.push(f.kg.toFixed(1)); else noW++;
-  });
-  if (parts.length) addCells(parts, false);
-  c.method = 'カメラ';
-  closeCam();
-  if (noW) $('heard3').textContent = '重量の入っていないラベルが ' + noW + ' 枚ありました。その分の重量は話すか手で入れてください。';
+function runOcr(file, boxId, onLabels) {
+  var box = $(boxId); box.className = 'ocrBox'; box.innerHTML = '<div class="note">写真を送って読み取っています…（10秒ほどかかります）</div>';
+  if (!GAS_URL) { box.innerHTML = '<div class="err">デモモードのため、写真の読み取りはできません。</div>'; return; }
+  shrinkImage(file).then(function (dataUrl) {
+    box.innerHTML = '<img alt="撮影したラベル" src="' + dataUrl + '"><div class="note">読み取っています…（10秒ほどかかります）</div>';
+    return fetch(GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'ocr', image: dataUrl }) }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j.ok) throw new Error(j.error || '読み取りに失敗しました');
+        var labels = parseLabelText(j.text, state.items);
+        box.innerHTML = '<img alt="撮影したラベル" src="' + dataUrl + '">';
+        var msg = document.createElement('div'); box.appendChild(msg);
+        var det = document.createElement('details'); det.innerHTML = '<summary>読み取った文字を見る</summary><pre></pre>';
+        det.querySelector('pre').textContent = j.text; box.appendChild(det);
+        onLabels(labels, msg);
+      });
+  }).catch(function (e) { box.innerHTML = '<div class="err">' + esc(e.message || e) + '　電波を確認して、もう一度撮影してください。</div>'; });
 }
-function registerCode(code, item) {
-  var it = itemByName(item); if (it) it.barcode = (it.barcode ? it.barcode + '|' : '') + code;
-  if (!GAS_URL) return;
-  fetch(GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ action: 'registerBarcode', code: code, item: item }) }).catch(function () {});
+function labelLine(l) {
+  return (l.item || '品名不明（' + l.nameText + '）') + '　' + (l.kg ? l.kg + 'kg' : '重量なし') + (l.mai ? '　' + l.mai + '枚' : '');
+}
+// ①で撮影：品名を決めて、重量（と枚数）をマスに入れる
+function onPhoto1(labels, msg) {
+  var c = state.cur;
+  if (!labels.length) { msg.className = 'err'; msg.textContent = 'ラベルの品名と重量を読み取れませんでした。ラベル全体が写るように、明るい場所で撮り直してください。'; return; }
+  var first = labels.filter(function (l) { return l.item; })[0];
+  if (!first) { msg.className = 'err'; msg.textContent = '品名を品目マスタと照らし合わせられませんでした（' + labels.map(function (l) { return l.nameText; }).join('、') + '）。一覧から品名を選んでください。'; return; }
+  c.item = first.item; c.cands = first.cands; c.itemText = ''; c.method = 'カメラ';
+  var same = labels.filter(function (l) { return l.item === first.item; });
+  var other = labels.filter(function (l) { return l.item !== first.item; });
+  c.cells = c.cells.concat(same.map(function (l) { return { v: l.kg || '', mai: isMiso(first.item) ? l.mai : '' }; }));
+  msg.className = 'ok';
+  msg.innerHTML = '読み取り：' + same.map(function (l) { return esc(labelLine(l)); }).join('<br>') +
+    (other.length ? '<div class="warn" style="margin-top:6px">別の品目のラベルは入れていません：' + other.map(function (l) { return esc(labelLine(l)); }).join('、') + '</div>' : '') +
+    '<div style="margin-top:6px">品名を確かめて「次へ」を押してください。重量は③で確認できます。</div>';
+  renderStep1(); renderDock();
+}
+// ③で撮影：今の品目のラベルだけ、マスに足す
+function onPhoto3(labels, msg) {
+  var c = state.cur, miso = isMiso(c.item);
+  var same = labels.filter(function (l) { return !l.item || l.item === c.item; });
+  var other = labels.filter(function (l) { return l.item && l.item !== c.item; });
+  same.forEach(function (l) { if (l.kg || (miso && l.mai)) c.cells.push({ v: l.kg || '', mai: miso ? l.mai : '' }); });
+  if (same.length) c.method = c.method === '音声' || !c.method ? 'カメラ' : c.method;
+  msg.className = same.length ? 'ok' : 'err';
+  msg.innerHTML = (same.length ? same.length + '枚分を入れました：' + same.map(function (l) { return esc(labelLine(l)); }).join('<br>') : '「' + esc(c.item) + '」のラベルを読み取れませんでした。') +
+    (other.length ? '<div class="warn" style="margin-top:6px">別の品目のラベルは入れていません：' + other.map(function (l) { return esc(labelLine(l)); }).join('、') + '</div>' : '');
+  renderStep3(); renderDock();
 }
 
 /* ===== 用紙の形の表 ===== */
 function paperHtml(title, entries, writerText) {
   var maxRows = 3;
   var cols = entries.map(function (e) {
-    var parts = String(e.detail || '').replace(/\s*[×Ｘｘx*＊]\s*/g, '×').split(/[、,，\s]+/).filter(String);
-    if (e.mai) parts.unshift(e.mai + '枚');
+    var parts;
+    if (e.cells && e.cells.some(function (x) { return x.mai; })) parts = e.cells.map(function (x) { return (x.v || '') + (x.mai ? ' / ' + x.mai + '枚' : ''); });
+    else {
+      parts = String(e.detail || '').replace(/\s*[×Ｘｘx*＊]\s*/g, '×').split(/[、,，\s]+/).filter(String);
+      if (e.mai) parts.unshift(e.mai + '枚');
+    }
     if (parts.length > maxRows) maxRows = parts.length;
     return { e: e, parts: parts, c: calcDetail(e.detail) };
   });
@@ -840,7 +916,7 @@ function paperHtml(title, entries, writerText) {
   h += '<tr><th scope="row"></th>' + cols.map(function (x) { return '<td>' + circ(x.e.dir) + '</td>'; }).join('') + '</tr>';
   for (var r = 0; r < maxRows; r++) h += '<tr><th scope="row">' + (r + 1) + '</th>' + cols.map(function (x) { return '<td>' + esc(x.parts[r] || '') + '</td>'; }).join('') + '</tr>';
   h += '<tr><th scope="row">C/S</th>' + cols.map(function (x) { return '<td><b>' + (x.c.cs || '－') + '</b></td>'; }).join('') + '</tr>';
-  h += '<tr><th scope="row">合計</th>' + cols.map(function (x) { return '<td><b style="color:#0F5F8A">' + (x.c.kg ? x.c.kg.toFixed(1) : '－') + '</b></td>'; }).join('') + '</tr>';
+  h += '<tr><th scope="row">合計</th>' + cols.map(function (x) { return '<td><b style="color:#0F5F8A">' + (x.c.kg ? fmtKg(x.c.kg) : '－') + '</b>' + (x.e.mai ? '<div>' + esc(x.e.mai) + '枚</div>' : '') + '</td>'; }).join('') + '</tr>';
   h += '<tr><th scope="row">摘要</th>' + cols.map(function (x) { return '<td style="font-size:13px">' + esc(x.e.memo) + '</td>'; }).join('') + '</tr>';
   if (entries[0].writer !== undefined) h += '<tr><th scope="row">記入者</th>' + cols.map(function (x) { return '<td style="font-size:13px">' + esc(x.e.writer) + '</td>'; }).join('') + '</tr>';
   return h + '</table>';
@@ -855,7 +931,7 @@ function renderConfirm() {
     var d = document.createElement('div'); d.className = 'it';
     d.innerHTML = '<div><b>' + (i + 1) + '. ' + esc(e.item) + '</b> <span class="badge ' + (e.dir === '入庫' ? 'in' : 'out') + '">' + (e.dir === '入庫' ? '入' : '出') + '</span>' +
       '<div class="meta">' + esc(e.detail.replace(/ /g, '、')) + (e.mai ? '　' + esc(e.mai) + '枚' : '') + (e.memo ? '　摘要：' + esc(e.memo) : '') + '</div></div>' +
-      '<div style="text-align:right;font-weight:700">' + (t.kg ? t.kg.toFixed(1) + 'kg' : '') + '<div class="meta">' + (t.cs ? t.cs + 'c/s' : '') + '</div></div>';
+      '<div style="text-align:right;font-weight:700">' + (t.kg ? fmtKg(t.kg) + 'kg' : '') + '<div class="meta">' + (t.cs ? t.cs + 'c/s' : '') + '</div></div>';
     var bx = document.createElement('div'); bx.style.display = 'flex'; bx.style.flexDirection = 'column'; bx.style.gap = '6px';
     var ed = document.createElement('button'); ed.className = 'x'; ed.textContent = '直す'; ed.onclick = function () { editEntry(i, 'sConfirm'); };
     var del = document.createElement('button'); del.className = 'x'; del.textContent = '消す';
@@ -928,15 +1004,18 @@ Array.prototype.forEach.call($('dirBig').children, function (b) {
   b.onclick = function () { state.cur.dir = b.dataset.dir; renderStep2(); goStep(3, true); };
 });
 $('wAdd').onclick = function () {
+  if (isMiso(state.cur.item)) {
+    if (!addMisoText($('wIn').value)) $('heard3').textContent = '数字を入れてください（例：4.28 80枚）'; else $('wIn').value = '';
+    return;
+  }
   var w = parseWeights($('wIn').value);
   if (!w.parts.length) { $('heard3').textContent = '数字を入れてください（例：15.7 や 18×4）'; return; }
   addCells(w.parts, w.guess); $('wIn').value = '';
 };
 $('wIn').onkeydown = function (ev) { if (ev.key === 'Enter') $('wAdd').click(); };
-$('mai').oninput = function () { state.cur.mai = $('mai').value.replace(/[^\d]/g, ''); renderStep3Totals(); renderDock(); };
-function renderStep3Totals() { var c = state.cur, t = calcDetail(curDetail(c)); $('totCs').textContent = '合計 ' + t.cs + 'c/s' + (c.mai ? '　' + c.mai + '枚' : ''); }
 $('memo').oninput = function () { state.cur.memo = $('memo').value; };
-$('camBtn').onclick = openCam; $('camClose').onclick = closeCam; $('snap').onclick = snap; $('camAdd').onclick = camToCells;
+$('photo1').onchange = function () { var f = this.files[0]; this.value = ''; if (f) runOcr(f, 'ocr1', onPhoto1); };
+$('photo3').onchange = function () { var f = this.files[0]; this.value = ''; if (f) { if (loop3) stopLoop3(); runOcr(f, 'ocr3', onPhoto3); } };
 $('fix1').onclick = function () { goStep(1); };
 $('fix3').onclick = function () { goStep(3); };
 $('goBtn').onclick = function () {
